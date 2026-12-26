@@ -1,5 +1,19 @@
 import Foundation
 
+public enum StreamAudioMode: String, CaseIterable, Sendable {
+    case compatible
+    case controller
+    case shared
+
+    public var label: String {
+        switch self {
+        case .compatible: return "兼容模式"
+        case .controller: return "仅 Mac"
+        case .shared: return "允许两端播放"
+        }
+    }
+}
+
 public enum MoonlightRuntimeError: LocalizedError {
     case unavailable
     case failedToStart(String)
@@ -24,7 +38,7 @@ public struct MoonlightRuntime: Sendable {
     public static let needsPairing: Int32 = 21
 
     private let executable: URL
-    private let configurationDirectory: URL
+    let configurationDirectory: URL
 
     public init(executableURL: URL? = nil, configurationDirectory: URL? = nil) throws {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Moonlight.app/Contents/MacOS/Moonlight")
@@ -46,11 +60,11 @@ public struct MoonlightRuntime: Sendable {
         guard status == Self.pairComplete else { throw MoonlightRuntimeError.pairingFailed(status) }
     }
 
-    public func stream(host: DiscoveredHost) async throws -> Int32 {
-        try await launch(host: host, pairing: nil)
+    public func stream(host: DiscoveredHost, audio: StreamAudioMode = .compatible) async throws -> Int32 {
+        try await launch(host: host, pairing: nil, audio: audio)
     }
 
-    private func launch(host: DiscoveredHost, pairing: FlashLinkPairingAttempt?) async throws -> Int32 {
+    private func launch(host: DiscoveredHost, pairing: FlashLinkPairingAttempt?, audio: StreamAudioMode = .compatible) async throws -> Int32 {
         let address = try HostAddress.parse(host.address).host
         guard (1032...65514).contains(host.port), isHostFingerprint(host.id) else {
             throw FlashLinkPairingError.invalidHost
@@ -65,11 +79,14 @@ public struct MoonlightRuntime: Sendable {
         environment["FLASHLINK_HOST_ADDRESS"] = endpoint
         environment["FLASHLINK_HOST_FINGERPRINT"] = host.id
         environment["FLASHLINK_PAIRING_NAME"] = pairing.map { "FlashLink-\($0.token)" }
+        environment["FLASHLINK_AUDIO_MODE"] = pairing == nil ? audio.rawValue : nil
         process.environment = environment
         if let pairing {
             process.arguments = ["pair", endpoint, "--pin", pairing.pin]
         } else {
-            process.arguments = ["stream", endpoint, "Desktop", "--display-mode", "windowed", "--absolute-mouse"]
+            process.arguments = ["stream", endpoint, "Desktop", "--display-mode", "windowed", "--absolute-mouse",
+                                 "--audio-config", "stereo", "--no-mute-on-focus-loss",
+                                 audio == .compatible ? "--no-audio-on-host" : "--audio-on-host"]
         }
         let exit = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32, Error>) in
             process.terminationHandler = { child in

@@ -1,0 +1,86 @@
+diff --git a/app/streaming/audio/audio.cpp b/app/streaming/audio/audio.cpp
+index bb9af23..8292180 100644
+--- a/app/streaming/audio/audio.cpp
++++ b/app/streaming/audio/audio.cpp
+@@ -220,6 +220,19 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
+         if (samplesDecoded > 0) {
+             SDL_assert(desiredBufferSize >= frameSize * samplesDecoded);
+             desiredBufferSize = frameSize * samplesDecoded;
++            // Record only a threshold crossing, never samples or packet contents.
++            if (!s_ActiveSession->m_AudioSignalDetected) {
++                const int count = desiredBufferSize / sampleSize;
++                for (int i = 0; i < count; ++i) {
++                    float value = sampleSize == sizeof(float) ? static_cast<float*>(buffer)[i]
++                        : static_cast<short*>(buffer)[i] / 32768.0f;
++                    if (value > 0.001f || value < -0.001f) {
++                        s_ActiveSession->m_AudioSignalDetected = true;
++                        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "FlashLink decoded audio above -60 dBFS");
++                        break;
++                    }
++                }
++            }
+         }
+         else {
+             desiredBufferSize = 0;
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index e2e9962..6ec994b 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -1,4 +1,5 @@
+ #include "session.h"
++#include "flashlinkaudio.h"
+ #include "settings/streamingpreferences.h"
+ #include "streaming/streamutils.h"
+ #include "backend/richpresencemanager.h"
+@@ -1271,6 +1272,8 @@ private:
+                 !m_Session->m_UnexpectedTermination &&
+                 m_Session->m_Preferences->quitAppAfter;
+ 
++        m_Session->m_FlashLinkAudio.reset();
++
+         // Notify the UI
+         if (shouldQuit) {
+             emit m_Session->quitStarting();
+@@ -1642,6 +1645,14 @@ bool Session::startConnectionAsync()
+         enableGameOptimizations = m_Preferences->gameOptimizations;
+     }
+ 
++    if (qgetenv("FLASHLINK_AUDIO_MODE") == "controller") {
++        m_FlashLinkAudio = std::make_shared<FlashLinkAudio>(m_Computer->activeAddress);
++        if (!m_FlashLinkAudio->prepare()) {
++            emit displayLaunchError(tr("无法确认 Windows 静音。请检查主机版本和其他串流会话，或改用兼容模式。"));
++            return false;
++        }
++    }
++
+     QString rtspSessionUrl;
+ 
+     try {
+@@ -1747,6 +1758,7 @@ bool Session::startConnectionAsync()
+         return false;
+     }
+ 
++    if (m_FlashLinkAudio) m_FlashLinkAudio->connected();
+     emit connectionStarted();
+     return true;
+ }
+diff --git a/app/streaming/session.h b/app/streaming/session.h
+index 2769d53..bbf5e75 100644
+--- a/app/streaming/session.h
++++ b/app/streaming/session.h
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <memory>
++class FlashLinkAudio;
+ 
+ #include <QMap>
+ #include <QSemaphore>
+@@ -145,6 +147,8 @@ signals:
+     void launchWarningsChanged();
+ 
+ private:
++    std::shared_ptr<FlashLinkAudio> m_FlashLinkAudio;
++    bool m_AudioSignalDetected = false;
+     void exec();
+ 
+     bool startConnectionAsync();

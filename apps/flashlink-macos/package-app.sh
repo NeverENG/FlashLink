@@ -7,6 +7,8 @@ MOONLIGHT="$ROOT/.artifacts/Moonlight.app"
 
 if [ ! -x "$MOONLIGHT/Contents/MacOS/Moonlight" ] ||
    [ "$ROOT/patches/moonlight-flashlink-lan.patch" -nt "$MOONLIGHT/Contents/MacOS/Moonlight" ] ||
+   [ "$ROOT/patches/moonlight-audio.patch" -nt "$MOONLIGHT/Contents/MacOS/Moonlight" ] ||
+   [ "$ROOT/patches/flashlinkaudio.h" -nt "$MOONLIGHT/Contents/MacOS/Moonlight" ] ||
    [ "$ROOT/build-moonlight.sh" -nt "$MOONLIGHT/Contents/MacOS/Moonlight" ]; then
     "$ROOT/build-moonlight.sh"
 fi

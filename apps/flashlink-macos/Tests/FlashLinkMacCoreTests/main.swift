@@ -78,6 +78,7 @@ enum CoreTests {
         let script = #"""
         #!/bin/sh
         printf '%s\n' "$FLASHLINK_HOST_FINGERPRINT" "$FLASHLINK_HOST_ADDRESS" "${FLASHLINK_PAIRING_NAME:-none}" "$@" > arguments.txt
+        printf '%s' "${FLASHLINK_AUDIO_MODE:-none}" > audio.txt
         case "$1:$2" in
             pair:192.168.1.31:47989) exit 0 ;;
             pair:*) exit 20 ;;
@@ -91,15 +92,39 @@ enum CoreTests {
         let host = DiscoveredHost(id: String(repeating: "a", count: 64), name: "Windows PC", address: "192.168.1.30", port: 47989)
         let attempt = try FlashLinkPairingAttempt.make(deviceName: "Test Mac")
         try await runtime.pair(host: host, attempt: attempt)
+        func audioMode() throws -> String {
+            try String(contentsOf: directory.appendingPathComponent("audio.txt"), encoding: .utf8)
+        }
+        let pairingMode = try audioMode()
+        expect(pairingMode == "none", "pairing cannot start audio control")
         let pairingLines = try String(contentsOf: marker, encoding: .utf8).split(separator: "\n").map(String.init)
         expect(pairingLines == [host.id, "192.168.1.30:47989", "FlashLink-\(attempt.token)", "pair", "192.168.1.30:47989", "--pin", attempt.pin], "pair uses the discovered endpoint and FlashLink authorization identity")
 
         let status = try await runtime.stream(host: host)
         expect(status == 0, "stream exits successfully")
         let streamLines = try String(contentsOf: marker, encoding: .utf8).split(separator: "\n").map(String.init)
-        expect(streamLines == [host.id, "192.168.1.30:47989", "none", "stream", "192.168.1.30:47989", "Desktop", "--display-mode", "windowed", "--absolute-mouse"], "stream uses the same local identity directory and starts Desktop")
+        expect(streamLines == [host.id, "192.168.1.30:47989", "none", "stream", "192.168.1.30:47989", "Desktop", "--display-mode", "windowed", "--absolute-mouse", "--audio-config", "stereo", "--no-mute-on-focus-loss", "--no-audio-on-host"], "stream uses the same local identity directory and starts Desktop")
         expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("portable.dat").path), "pairing and streaming use isolated portable settings")
 
+        for mode in StreamAudioMode.allCases {
+            _ = try await runtime.stream(host: host, audio: mode)
+            let actual = try audioMode()
+            let args = try String(contentsOf: marker, encoding: .utf8)
+            expect(actual == mode.rawValue, "audio mode reaches player")
+            expect(args.hasSuffix(mode == .compatible ? "--no-audio-on-host\n" : "--audio-on-host\n"), "host route matches mode")
+        }
+        let now = Date()
+        let log = directory.appendingPathComponent("Moonlight-\(Int(now.timeIntervalSince1970)).log")
+        var events = "Audio stream has 2 channels\n"
+        for (event, expected) in [("", AudioDiagnostic.noPackets),
+                                  ("Received first audio packet after 200 ms", .belowThreshold),
+                                  ("FlashLink decoded audio above -60 dBFS", .signal),
+                                  ("FlashLink audio heartbeat failed", .controlLost)] {
+            events += event + "\n"
+            try Data(events.utf8).write(to: log)
+            expect(runtime.audioDiagnostic(since: now) == expected, "audio diagnosis follows playback evidence")
+        }
+        expect(runtime.audioDiagnostic(since: now.addingTimeInterval(2)) == nil, "ignore stale logs")
         var unpaired = host
         unpaired.address = "192.168.1.31"
         let unpairedStatus = try await runtime.stream(host: unpaired)

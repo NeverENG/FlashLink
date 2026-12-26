@@ -24,13 +24,15 @@ fi
 git -C "$SOURCE" checkout --detach "$COMMIT"
 git -C "$SOURCE" submodule update --init --depth 1 --recursive
 
-PATCH="$ROOT/patches/moonlight-flashlink-lan.patch"
+for PATCH in "$ROOT/patches/moonlight-flashlink-lan.patch" "$ROOT/patches/moonlight-audio.patch"; do
 if git -C "$SOURCE" apply --check "$PATCH" 2>/dev/null; then
     git -C "$SOURCE" apply "$PATCH"
 elif ! git -C "$SOURCE" apply --reverse --check "$PATCH"; then
     echo "Moonlight 固定源码与 FlashLink 补丁不匹配。" >&2
     exit 1
 fi
+done
+cp "$ROOT/patches/flashlinkaudio.h" "$SOURCE/app/streaming/"
 ARCHIVE="$ROOT/.moonlight/macos-universal-v23.zip"
 DEPS="$SOURCE/libs/mac"
 CHECKSUM=cf11af2aecdd132cecdd00e195d67c90909be21512e2e2727dd8caf83ed436ef

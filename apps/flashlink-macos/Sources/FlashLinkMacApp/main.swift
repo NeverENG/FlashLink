@@ -18,6 +18,7 @@ final class DeviceBrowserModel: ObservableObject {
     @Published private(set) var saved: [DiscoveredHost] = []
     @Published private(set) var isScanning = false
     @Published var message: String?
+    @Published var audioMode = StreamAudioMode.compatible
     @Published var addressInput = ""
     @Published private(set) var isBusy = false
     @Published private(set) var confirmationCode: String?
@@ -91,7 +92,8 @@ final class DeviceBrowserModel: ObservableObject {
             }
             do {
                 let player = try MoonlightRuntime()
-                var status = try await player.stream(host: host)
+                var started = Date()
+                var status = try await player.stream(host: host, audio: audioMode)
                 if status == MoonlightRuntime.needsPairing {
                     let attempt = try FlashLinkPairingAttempt.make(deviceName: Host.current().localizedName ?? "Mac")
                     try await FlashLinkConsentClient.request(host: host, attempt: attempt)
@@ -100,10 +102,14 @@ final class DeviceBrowserModel: ObservableObject {
                     try await player.pair(host: host, attempt: attempt)
                     confirmationCode = nil
                     message = "正在打开 Windows 桌面…"
-                    status = try await player.stream(host: host)
+                    started = Date()
+                    status = try await player.stream(host: host, audio: audioMode)
                 }
-                guard status == 0 else { throw MoonlightRuntimeError.streamingFailed(status) }
-                message = "播放器已关闭。"
+                let diagnostic = await Task.detached { [started] in
+                    player.audioDiagnostic(since: started)
+                }.value
+                let summary = status == 0 ? "播放器已关闭。" : MoonlightRuntimeError.streamingFailed(status).localizedDescription
+                message = summary + (diagnostic?.message ?? "")
             } catch {
                 message = error.localizedDescription
             }
@@ -129,6 +135,16 @@ struct DeviceBrowserView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("串流声音", selection: $model.audioMode) {
+                            ForEach(StreamAudioMode.allCases, id: \.self) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(model.isBusy)
+                        Text(audioHint).font(.callout).foregroundStyle(.secondary)
+                    }
                     savedSection
                     nearbySection
                     manualSection
@@ -147,6 +163,14 @@ struct DeviceBrowserView: View {
             }
         }
         .onAppear { model.scan() }
+    }
+
+    private var audioHint: String {
+        switch model.audioMode {
+        case .compatible: return "使用 Moonlight 默认采集。若有画面无声音，请试「仅 Mac」。"
+        case .controller: return "使用 FlashLink 桌面混音。Windows 扬声器会静音，断开后仍保持静音。"
+        case .shared: return "Windows 也可能外放声音。请确认主机音量和周围环境。"
+        }
     }
 
     private var header: some View {
